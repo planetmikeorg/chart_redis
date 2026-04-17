@@ -1,0 +1,46 @@
+{{/* Services for Redis slave read traffic and optional metrics. */}}
+## ClusterIP service — exposes all slave pods as a single read endpoint
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "redis.fullname" . }}-slave
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: slave
+  {{- with .Values.slaves.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.slaves.service.type }}
+  ports:
+    - name: redis
+      port: {{ .Values.slaves.service.port }}
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "redis.slave.selectorLabels" . | nindent 4 }}
+{{- if .Values.metrics.enabled }}
+---
+## Metrics service for slave exporters (scraped by ServiceMonitor)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "redis.fullname" . }}-slave-metrics
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: slave
+  annotations:
+    {{- toYaml .Values.metrics.service.annotations | nindent 4 }}
+spec:
+  type: {{ .Values.metrics.service.type }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.service.port }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "redis.slave.selectorLabels" . | nindent 4 }}
+{{- end }}

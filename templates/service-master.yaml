@@ -1,0 +1,68 @@
+{{/* Services for Redis master traffic and optional metrics. */}}
+## Headless service — gives each master pod a stable DNS name used by
+## slaves to discover the master: redis-master-0.<fullname>-master-headless
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "redis.fullname" . }}-master-headless
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: redis
+      port: {{ .Values.master.service.port }}
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "redis.master.selectorLabels" . | nindent 4 }}
+---
+## ClusterIP service — stable virtual IP for client connections to the master
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "redis.fullname" . }}-master
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+  {{- with .Values.master.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.master.service.type }}
+  ports:
+    - name: redis
+      port: {{ .Values.master.service.port }}
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "redis.master.selectorLabels" . | nindent 4 }}
+{{- if .Values.metrics.enabled }}
+---
+## Metrics service for the master exporter (scraped by ServiceMonitor)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "redis.fullname" . }}-master-metrics
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+  annotations:
+    {{- toYaml .Values.metrics.service.annotations | nindent 4 }}
+spec:
+  type: {{ .Values.metrics.service.type }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.service.port }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "redis.master.selectorLabels" . | nindent 4 }}
+{{- end }}

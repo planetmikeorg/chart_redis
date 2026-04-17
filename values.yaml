@@ -1,0 +1,237 @@
+## ------------------------------------------------------------------------------
+## Redis master-slave cluster configuration
+## ------------------------------------------------------------------------------
+
+## Number of slave replicas
+slave:
+  replicaCount: 1
+
+## Official Redis image
+## ref: https://hub.docker.com/_/redis
+## ref: https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/docker/
+image:
+  repository: redis
+  tag: "8.6-alpine"
+  pullPolicy: IfNotPresent
+
+## Authentication
+## If auth.enabled is true and auth.password is empty, a random password is
+## generated and stored in a Secret. To reuse it across upgrades, set a value.
+auth:
+  enabled: true
+  password: ""
+  ## Use an existing Secret instead of creating one.
+  ## The Secret must contain a key matching existingSecretPasswordKey.
+  existingSecret: ""
+  existingSecretPasswordKey: "redis-password"
+
+## ----- Master ----------------------------------------------------------------
+master:
+  ## Extra flags appended to "redis-server" command
+  ## e.g. "--maxmemory 512mb --maxmemory-policy allkeys-lru"
+  extraFlags: ""
+
+  persistence:
+    enabled: true
+    ## storageClass: "-"  # use cluster default
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+    annotations: {}
+
+  service:
+    type: ClusterIP
+    port: 6379
+    annotations: {}
+
+  resources: {}
+  #  requests:
+  #    cpu: 100m
+  #    memory: 256Mi
+  #  limits:
+  #    cpu: 500m
+  #    memory: 512Mi
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+  podAnnotations: {}
+  podLabels: {}
+
+  ## Security context for the master pod
+  podSecurityContext:
+    fsGroup: 999
+    runAsUser: 999
+    runAsNonRoot: true
+
+  probes:
+    startup:
+      periodSeconds: 5
+      failureThreshold: 60
+    liveness:
+      initialDelaySeconds: 20
+      periodSeconds: 5
+      failureThreshold: 5
+    readiness:
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      failureThreshold: 5
+
+## ----- Slave ----------------------------------------------------------------
+slaves:
+  ## Extra flags appended to "redis-server" command on slave nodes
+  extraFlags: ""
+
+  persistence:
+    enabled: true
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+    annotations: {}
+
+  service:
+    type: ClusterIP
+    port: 6379
+    annotations: {}
+
+  resources: {}
+
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+  podAnnotations: {}
+  podLabels: {}
+
+  podSecurityContext:
+    fsGroup: 999
+    runAsUser: 999
+    runAsNonRoot: true
+
+  probes:
+    startup:
+      periodSeconds: 5
+      failureThreshold: 60
+    liveness:
+      initialDelaySeconds: 20
+      periodSeconds: 5
+      failureThreshold: 5
+    readiness:
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      failureThreshold: 5
+
+## ----- Redis configuration --------------------------------------------------
+## Applied to both master and slave via ConfigMap
+config:
+  ## Maximum memory Redis will use. "0" means no limit.
+  maxmemory: "0"
+  maxmemoryPolicy: "noeviction"
+  ## Append-only file persistence mode
+  appendonly: "yes"
+  ## How often to fsync the AOF buffer
+  appendfsync: "everysec"
+  ## Slow-log threshold in microseconds (10ms)
+  slowlogLogSlowerThan: 10000
+  slowlogMaxLen: 128
+  ## Disable dangerous commands
+  disableCommands:
+    - FLUSHDB
+    - FLUSHALL
+    - DEBUG
+
+## ----- Prometheus metrics ---------------------------------------------------
+metrics:
+  enabled: false
+
+  ## redis_exporter sidecar — provides Prometheus-compatible /metrics endpoint
+  ## ref: https://github.com/oliver006/redis_exporter
+  image:
+    repository: oliver006/redis_exporter
+    tag: "v1.66.0"
+    pullPolicy: IfNotPresent
+
+  resources: {}
+  #  requests:
+  #    cpu: 50m
+  #    memory: 64Mi
+  #  limits:
+  #    cpu: 100m
+  #    memory: 128Mi
+
+  ## Container port exposed by the exporter
+  containerPort: 9121
+
+  ## Service for the metrics endpoint
+  service:
+    type: ClusterIP
+    port: 9121
+    annotations:
+      ## Legacy Prometheus annotation-based scraping (for non-Operator setups)
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "9121"
+      prometheus.io/path: "/metrics"
+
+  ## Prometheus Operator ServiceMonitor
+  ## Requires the Prometheus Operator CRD to be installed.
+  serviceMonitor:
+    enabled: true
+    ## Namespace for the ServiceMonitor (defaults to the release namespace)
+    namespace: ""
+    ## Labels added to the ServiceMonitor so Prometheus picks it up.
+    ## Must match the Prometheus Operator's serviceMonitorSelector.
+    ## A common convention for kube-prometheus-stack is release: <prometheus-release-name>
+    additionalLabels: {}
+    #  release: kube-prometheus-stack
+    interval: "30s"
+    scrapeTimeout: "10s"
+    ## Honor labels from the scrape target
+    honorLabels: false
+    ## relabelings and metricRelabelings allow advanced Prometheus config
+    relabelings: []
+    metricRelabelings: []
+
+  ## Prometheus alerting rules (PrometheusRule CRD)
+  prometheusRule:
+    enabled: false
+    namespace: ""
+    additionalLabels: {}
+    ## Example rules — enable and customise as needed
+    rules: []
+    # - alert: RedisDown
+    #   expr: redis_up == 0
+    #   for: 5m
+    #   labels:
+    #     severity: critical
+    #   annotations:
+    #     summary: "Redis instance {{ $labels.instance }} is down"
+    # - alert: RedisMissingMaster
+    #   expr: count(redis_instance_info{role="master"}) < 1
+    #   for: 5m
+    #   labels:
+    #     severity: critical
+    #   annotations:
+    #     summary: "No Redis master detected"
+    # - alert: RedisHighMemoryUsage
+    #   expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+    #   for: 5m
+    #   labels:
+    #     severity: warning
+    #   annotations:
+    #     summary: "Redis memory usage is high ({{ $value | humanizePercentage }})"
+    # - alert: ReplicationBroken
+    #   expr: delta(redis_connected_slaves[1m]) < 0
+    #   for: 5m
+    #   labels:
+    #     severity: critical
+    #   annotations:
+    #     summary: "Redis replication is broken"
+
+## ----- ServiceAccount -------------------------------------------------------
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}

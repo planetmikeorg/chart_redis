@@ -1,0 +1,92 @@
+{{/* Post-install and upgrade notes shown to chart users. */}}
+Redis has been deployed.
+
+  Release:   {{ .Release.Name }}
+  Namespace: {{ .Release.Namespace }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Topology
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Master  (writes):  {{ include "redis.fullname" . }}-master:{{ .Values.master.service.port }}
+  Slaves  (reads):   {{ include "redis.fullname" . }}-slave:{{ .Values.slaves.service.port }}
+                     ({{ .Values.slave.replicaCount }} replica(s))
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Connecting from inside the cluster
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if .Values.auth.enabled }}
+  1. Get the Redis password:
+
+     kubectl get secret --namespace {{ .Release.Namespace }} {{ include "redis.secretName" . }} \
+       -o jsonpath="{.data.{{ include "redis.secretPasswordKey" . }}}" | base64 -d
+
+  2. Connect to the master:
+
+     redis-cli -h {{ include "redis.fullname" . }}-master \
+               -p {{ .Values.master.service.port }} \
+               -a <password>
+
+  3. Connect to a slave (read-only):
+
+     redis-cli -h {{ include "redis.fullname" . }}-slave \
+               -p {{ .Values.slaves.service.port }} \
+               -a <password>
+{{- else }}
+  Connect to the master (no auth):
+
+     redis-cli -h {{ include "redis.fullname" . }}-master -p {{ .Values.master.service.port }}
+{{- end }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Health Checks
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  1. Check pod readiness:
+
+     kubectl get pods --namespace {{ .Release.Namespace }} \
+       -l app.kubernetes.io/instance={{ .Release.Name }}
+
+  2. Wait for StatefulSet pods to become Ready:
+
+     kubectl wait --namespace {{ .Release.Namespace }} --for=condition=Ready \
+       pod/{{ include "redis.fullname" . }}-master-0 --timeout=180s
+
+     kubectl wait --namespace {{ .Release.Namespace }} --for=condition=Ready \
+       pod/{{ include "redis.fullname" . }}-slave-0 --timeout=180s
+
+  3. Inspect startup/readiness/liveness probe settings:
+
+     kubectl get pod --namespace {{ .Release.Namespace }} {{ include "redis.fullname" . }}-master-0 \
+       -o jsonpath='{.spec.containers[0].startupProbe}{"\n"}{.spec.containers[0].readinessProbe}{"\n"}{.spec.containers[0].livenessProbe}{"\n"}'
+
+     kubectl get pod --namespace {{ .Release.Namespace }} {{ include "redis.fullname" . }}-slave-0 \
+       -o jsonpath='{.spec.containers[0].startupProbe}{"\n"}{.spec.containers[0].readinessProbe}{"\n"}{.spec.containers[0].livenessProbe}{"\n"}'
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Prometheus Monitoring
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if .Values.metrics.enabled }}
+  Metrics are exposed on port {{ .Values.metrics.containerPort }} via a redis_exporter sidecar
+  on every pod (master and slaves).
+
+  Metrics services:
+    {{ include "redis.fullname" . }}-master-metrics:{{ .Values.metrics.service.port }}
+    {{ include "redis.fullname" . }}-slave-metrics:{{ .Values.metrics.service.port }}
+
+  {{- if .Values.metrics.serviceMonitor.enabled }}
+  A ServiceMonitor has been created. Ensure its labels match your Prometheus
+  Operator's serviceMonitorSelector. If Prometheus is not picking up targets,
+  set metrics.serviceMonitor.additionalLabels in values.yaml to include the
+  label that matches your Prometheus Operator's selector (e.g. release: kube-prometheus-stack).
+  {{- end }}
+  {{- if .Values.metrics.prometheusRule.enabled }}
+
+  A PrometheusRule with baseline alerting rules has been created.
+  {{- end }}
+{{- else }}
+  Metrics are disabled. Set metrics.enabled=true to enable the redis_exporter
+  sidecar and ServiceMonitor.
+{{- end }}

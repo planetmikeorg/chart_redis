@@ -1,0 +1,44 @@
+{{/* Optional ServiceMonitor for Prometheus Operator scraping. */}}
+{{- if and .Values.metrics.enabled .Values.metrics.serviceMonitor.enabled }}
+## ServiceMonitor instructs the Prometheus Operator to scrape the redis_exporter
+## sidecar on both master and slave pods.
+##
+## The `selector.matchLabels` below targets both master-metrics and slave-metrics
+## services, which carry the shared app.kubernetes.io/name + instance labels.
+##
+## IMPORTANT: Add a label here that matches your Prometheus Operator's
+##   `serviceMonitorSelector` (commonly `release: <prometheus-release-name>`).
+##   Set it via metrics.serviceMonitor.additionalLabels in values.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "redis.fullname" . }}
+  namespace: {{ default .Release.Namespace .Values.metrics.serviceMonitor.namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ## Match both master-metrics and slave-metrics services
+  selector:
+    matchLabels:
+      {{- include "redis.selectorLabels" . | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace | quote }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval | quote }}
+      scrapeTimeout: {{ .Values.metrics.serviceMonitor.scrapeTimeout | quote }}
+      honorLabels: {{ .Values.metrics.serviceMonitor.honorLabels }}
+      {{- with .Values.metrics.serviceMonitor.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.metrics.serviceMonitor.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

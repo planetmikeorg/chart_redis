@@ -1,0 +1,168 @@
+{{/* StatefulSet for Redis replica nodes. */}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "redis.fullname" . }}-slave
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: slave
+spec:
+  replicas: {{ .Values.slave.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "redis.slave.selectorLabels" . | nindent 6 }}
+  serviceName: {{ include "redis.fullname" . }}-slave
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "redis.slave.selectorLabels" . | nindent 8 }}
+        {{- with .Values.slaves.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.slaves.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "redis.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.slaves.podSecurityContext | nindent 8 }}
+      {{- with .Values.slaves.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.slaves.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.slaves.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      containers:
+        ## --------------------------------------------------------- redis
+        - name: redis
+          image: {{ include "redis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - redis-server
+            - /etc/redis/slave.conf
+            {{- if .Values.auth.enabled }}
+            - --requirepass
+            - $(REDIS_PASSWORD)
+            - --masterauth
+            - $(REDIS_PASSWORD)
+            {{- end }}
+            {{- if .Values.slaves.extraFlags }}
+            {{- range (splitList " " .Values.slaves.extraFlags) }}
+            - {{ . | quote }}
+            {{- end }}
+            {{- end }}
+          env:
+            {{- include "redis.authEnv" . | nindent 12 }}
+            {{- include "redis.authCliEnv" . | nindent 12 }}
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          startupProbe:
+            periodSeconds: {{ dig "probes" "startup" "periodSeconds" 5 .Values.slaves }}
+            failureThreshold: {{ dig "probes" "startup" "failureThreshold" 60 .Values.slaves }}
+            exec:
+              command:
+                - sh
+                - -c
+                - redis-cli -p 6379 ping | grep -q PONG
+          livenessProbe:
+            initialDelaySeconds: {{ dig "probes" "liveness" "initialDelaySeconds" 20 .Values.slaves }}
+            periodSeconds: {{ dig "probes" "liveness" "periodSeconds" 5 .Values.slaves }}
+            failureThreshold: {{ dig "probes" "liveness" "failureThreshold" 5 .Values.slaves }}
+            exec:
+              command:
+                - sh
+                - -c
+                - redis-cli -p 6379 ping | grep -q PONG
+          readinessProbe:
+            initialDelaySeconds: {{ dig "probes" "readiness" "initialDelaySeconds" 10 .Values.slaves }}
+            periodSeconds: {{ dig "probes" "readiness" "periodSeconds" 5 .Values.slaves }}
+            failureThreshold: {{ dig "probes" "readiness" "failureThreshold" 5 .Values.slaves }}
+            exec:
+              command:
+                - sh
+                - -c
+                - redis-cli -p 6379 ping | grep -q PONG
+          volumeMounts:
+            - name: config
+              mountPath: /etc/redis
+              readOnly: true
+            - name: data
+              mountPath: /data
+          {{- with .Values.slaves.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+
+        {{- if .Values.metrics.enabled }}
+        ## ----------------------------------------------- redis_exporter
+        - name: metrics
+          image: {{ include "redis.metrics.image" . }}
+          imagePullPolicy: {{ .Values.metrics.image.pullPolicy }}
+          env:
+            - name: REDIS_ADDR
+              value: "redis://localhost:6379"
+            {{- if .Values.auth.enabled }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "redis.secretName" . }}
+                  key: {{ include "redis.secretPasswordKey" . }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metrics.containerPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          {{- with .Values.metrics.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "redis.fullname" . }}-config
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        {{- with .Values.slaves.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          {{- toYaml .Values.slaves.persistence.accessModes | nindent 10 }}
+        {{- if .Values.slaves.persistence.storageClass }}
+        storageClassName: {{ .Values.slaves.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.slaves.persistence.size | quote }}

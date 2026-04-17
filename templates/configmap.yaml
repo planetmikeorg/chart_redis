@@ -1,0 +1,66 @@
+{{/* Redis server configuration for master and slave pods. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "redis.fullname" . }}-config
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "redis.labels" . | nindent 4 }}
+data:
+  ## ------------------------------------------------------------------ master
+  master.conf: |
+    bind 0.0.0.0
+    protected-mode no
+    port 6379
+    tcp-backlog 511
+    timeout 0
+    tcp-keepalive 300
+
+    # Persistence
+    appendonly {{ .Values.config.appendonly }}
+    appendfsync {{ .Values.config.appendfsync }}
+
+    # Memory
+    maxmemory {{ .Values.config.maxmemory }}
+    maxmemory-policy {{ .Values.config.maxmemoryPolicy }}
+
+    # Slow log
+    slowlog-log-slower-than {{ .Values.config.slowlogLogSlowerThan }}
+    slowlog-max-len {{ .Values.config.slowlogMaxLen }}
+
+    # Disable dangerous commands
+    {{- range .Values.config.disableCommands }}
+    rename-command {{ . }} ""
+    {{- end }}
+
+  ## ------------------------------------------------------------------ slave
+  slave.conf: |
+    bind 0.0.0.0
+    protected-mode no
+    port 6379
+    tcp-backlog 511
+    timeout 0
+    tcp-keepalive 300
+
+    # Replication — points to the master ClusterIP service
+    replicaof {{ include "redis.fullname" . }}-master 6379
+
+    # Read-only replicas
+    replica-read-only yes
+
+    # Persistence
+    appendonly {{ .Values.config.appendonly }}
+    appendfsync {{ .Values.config.appendfsync }}
+
+    # Memory
+    maxmemory {{ .Values.config.maxmemory }}
+    maxmemory-policy {{ .Values.config.maxmemoryPolicy }}
+
+    # Slow log
+    slowlog-log-slower-than {{ .Values.config.slowlogLogSlowerThan }}
+    slowlog-max-len {{ .Values.config.slowlogMaxLen }}
+
+    # Disable dangerous commands
+    {{- range .Values.config.disableCommands }}
+    rename-command {{ . }} ""
+    {{- end }}
